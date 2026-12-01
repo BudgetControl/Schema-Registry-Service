@@ -45,6 +45,33 @@ Entries::getSchema();
 - Simplification: Reduces the complexity of schema management across multiple services, especially in large-scale systems.
 
 ## Implementation
+
+### Revolving card installments
+
+Migration `20261201000000_add_revolving_installment_type` adds
+`wallets.installement_type`, defaulting to `fixed` for existing cards without
+changing their balances or installment values. `installement_value` stores either
+a positive fixed amount or, in `percentage` mode, a percentage greater than zero
+and at most 100. Percentage payments use the current outstanding debt, are rounded
+to cents, and never exceed that debt.
+
+Deploy the migration first, then Wallets, Stats and CommandJobs, and finally the PWA.
+All three backend services must support the new mode before users enable percentage
+payments. The forecast and the payment job both recalculate the amount from the
+current balance instead of saving a calculated fixed amount.
+
+Before reverting the migration or deploying old backend code, convert percentage
+cards to fixed installments with the desired monetary amounts. The migration
+rejects rollback while percentage cards exist to avoid interpreting a percentage
+as a fixed monetary amount.
+
+Run the migration regression tests with a development PHPUnit installation and
+the PHP SQLite extension:
+
+```bash
+vendor/bin/phpunit --no-configuration tests/RevolvingInstallmentMigrationTest.php
+```
+
 An API Schema Registry can be implemented using various technologies and frameworks, such as:
 
 - RESTful API: A simple HTTP-based service that returns schema information.
