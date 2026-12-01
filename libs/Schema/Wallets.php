@@ -14,6 +14,7 @@ final class Wallets
     const type = 'type';
     const installement = 'installement';
     const installement_value = 'installement_value';
+    const installement_type = 'installement_type';
     const currency = 'currency';
     const balance = 'balance';
     const exclude_from_stats = 'exclude_from_stats';
@@ -38,6 +39,7 @@ final class Wallets
                 self::type,
                 self::installement,
                 self::installement_value,
+                self::installement_type,
                 self::currency,
                 self::balance,
                 self::exclude_from_stats,
