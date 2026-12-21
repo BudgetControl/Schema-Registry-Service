@@ -17,6 +17,7 @@ final class Wallets
     const installement_type = 'installement_type';
     const currency = 'currency';
     const balance = 'balance';
+    const opening_balance = 'opening_balance';
     const exclude_from_stats = 'exclude_from_stats';
     const invoice_date = 'invoice_date';
     const payment_account = 'payment_account';
@@ -42,6 +43,7 @@ final class Wallets
                 self::installement_type,
                 self::currency,
                 self::balance,
+                self::opening_balance,
                 self::exclude_from_stats,
                 self::invoice_date,
                 self::payment_account,

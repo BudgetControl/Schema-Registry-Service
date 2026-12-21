@@ -46,6 +46,88 @@ Entries::getSchema();
 
 ## Implementation
 
+### Manual wallet balances
+
+Migration `20261221000000_calculate_manual_wallet_balances` replaces the installed
+`aggregated_balances` view and retains its previous definition and SELECT grants
+for rollback. The March 2026 trigger-removal/view migrations and the bank-link
+table `sync_account_settings` must already exist. If a later schema release
+restored the legacy wallet trigger, its exact definition is backed up and only
+that trigger is removed. Goal and payee triggers remain unchanged.
+
+For manual wallets, `balance` is `wallets.opening_balance` plus confirmed,
+non-planned, non-deleted incoming, expenses, transfer and debit entries belonging
+to the same wallet and workspace. Savings do not alter cash, matching the former
+wallet trigger. `exclude_from_stats` does not exclude a movement from its wallet
+balance. Empty wallets return their opening balance, normally zero. Amounts are
+summed as decimal money. A partial index covers posted wallet movements.
+
+Wallets present in `sync_account_settings` keep `wallets.balance` as their bank
+snapshot, including when consent expires or the provider cannot supply a fresh
+balance. Importing, editing or deleting entries does not overwrite that snapshot.
+Sync preserves the last effective balance when first linking a manual wallet and
+when reassigning a bank account away from its previous wallet.
+
+**Existing opening balances require reconciliation before application rollout.**
+The new column starts at zero; the migration deliberately does not infer a trusted
+opening balance from the potentially stale legacy `wallets.balance`. That legacy
+value is retained unchanged for comparison. After migrating, inspect manual
+wallets with:
+
+```sql
+SELECT w.uuid, w.balance AS legacy_balance, w.opening_balance,
+       a.balance AS calculated_balance,
+       a.balance - w.balance AS difference
+FROM wallets w JOIN aggregated_balances a ON a.id = w.id
+WHERE w.deleted_at IS NULL AND NOT EXISTS (
+    SELECT 1 FROM sync_account_settings s
+    WHERE s.account_id = w.id AND s.workspace_id = w.workspace_id
+);
+```
+
+Use verified opening balances for existing manual wallets; do not automatically
+copy `legacy_balance - entries_total`, which would preserve historical drift.
+New wallets save their supplied initial amount to `opening_balance`. Manual
+balance edits set the requested current amount by adjusting this reference under
+a wallet lock; repeating the same request is idempotent. Explicit manual balance
+edits on linked wallets return 409, and ordinary wallet edits preserve their bank
+balance.
+
+Roll out the migration, reconcile openings, then deploy Entries, Wallets,
+CommandJobs, Stats, Debt, Workspace, Sync and Gateway together. Entries and jobs
+lock transfer groups and affected wallets in deterministic order; all transfer
+halves and labels commit or roll back together. The gateway invalidates affected
+balance caches after successful writes, including the other workspace of a
+transfer. Clear the affected caches once during rollout.
+
+For rollback, pause writes, run this migration's `down()`, and restore the old
+application versions. Rollback copies the current manual balances to the legacy
+column, leaves bank snapshots intact, restores the installed view and any
+previous wallet trigger, and removes the new opening column and index. Opening references should be backed up before
+rollback if a later reapplication is planned.
+
+Focused checks from the workspace root use the migration source without editing
+any installed `vendor/` files:
+
+```bash
+export BUDGETCONTROL_BALANCE_MIGRATION="$PWD/microservices/Schema-Registry-Service/resources/migrations/20261221000000_calculate_manual_wallet_balances.php"
+php microservices/CommandJobs/vendor/bin/phpunit --no-configuration --bootstrap microservices/CommandJobs/vendor/autoload.php microservices/Schema-Registry-Service/tests/ManualWalletBalanceMigrationTest.php
+php microservices/Wallets/vendor/bin/phpunit --no-configuration microservices/Wallets/test/RevolvingInstallmentTest.php
+php microservices/Entries/vendor/bin/phpunit --no-configuration --bootstrap microservices/Entries/vendor/autoload.php microservices/Entries/test/Unit/TransferConversionTest.php
+php microservices/CommandJobs/vendor/bin/phpunit --no-configuration --bootstrap microservices/CommandJobs/vendor/autoload.php microservices/CommandJobs/tests/Commands/RevolvingInstallmentBehaviorTest.php microservices/CommandJobs/tests/Commands/ActivatePlannedEntryBehaviorTest.php
+php microservices/Stats/vendor/bin/phpunit --no-configuration --bootstrap microservices/Stats/test/bootstrap.php microservices/Stats/test/CalculatedWalletBalanceTest.php microservices/Stats/test/MonthEndForecastTest.php microservices/Stats/test/WeeklyBalanceTest.php
+php microservices/Sync/vendor/bin/phpunit --no-configuration microservices/Sync/test/WalletBalanceModeTest.php
+php microservices/Gateway/vendor/bin/phpunit --no-configuration microservices/Gateway/test/RelatedWalletCacheInvalidationTest.php
+```
+
+`Entries/test/Integration/ManualWalletBalancePostgresCheck.php` checks the real
+PostgreSQL migration, permissions, entry API changes, bank mode changes, rollback
+and a separate writer blocked behind a balance correction. Supply
+`WALLET_BALANCE_TEST_DSN` pointing to a **disposable** database ending in `_test`
+and optional `WALLET_BALANCE_TEST_USER` / `WALLET_BALANCE_TEST_PASSWORD`. It creates
+and removes its own isolated schema. `WALLETS_TEST_SOURCE` and `SYNC_TEST_SOURCE`
+can identify the other service source directories when checkouts are separate.
+
 ### Revolving card installments
 
 Migration `20261201000000_add_revolving_installment_type` adds
