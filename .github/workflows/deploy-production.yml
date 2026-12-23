@@ -9,7 +9,12 @@ permissions:
   contents: read
 
 jobs:
+  run-tests:
+    name: Migration tests
+    uses: ./.github/workflows/tests.yml
+
   deploy_job:
+    needs: run-tests
     runs-on: ubuntu-latest
     environment: production
     name: deploy
