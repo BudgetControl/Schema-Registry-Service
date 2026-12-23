@@ -26,3 +26,6 @@ storage/logs/*
 
 # Environment variables
 .env
+
+# PHPUnit
+.phpunit.cache/
